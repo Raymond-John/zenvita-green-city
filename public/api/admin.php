@@ -5,12 +5,16 @@ require_user('admin');
 $pdo = db();
 ensure_eagle_lands_schema($pdo);
 ensure_award_rank_schema($pdo);
+ensure_pv_awards_schema($pdo);
 // Keep award ranks aligned with generation (first → end of tree).
 sync_award_ranks_by_generation($pdo);
 
 $rows = $pdo->query(
     'SELECT u.id, u.member_code, u.email, u.phone, u.first_name, u.last_name, u.status,
-            u.personal_pv, u.left_pv, u.right_pv, u.binary_side, u.parent_id, u.created_at,
+            u.personal_pv, u.left_pv, u.right_pv,
+            COALESCE(u.cumulative_left_pv, 0) AS cumulative_left_pv,
+            COALESCE(u.cumulative_right_pv, 0) AS cumulative_right_pv,
+            u.binary_side, u.parent_id, u.created_at,
             u.award_rank, p.name AS package_name, s.member_code AS sponsor_code, par.member_code AS parent_code
      FROM users u
      LEFT JOIN packages p ON p.id = u.package_id
@@ -65,6 +69,8 @@ foreach ($rows as $row) {
         'generation' => $generation,
         'leftPv' => (int) $row['left_pv'],
         'rightPv' => (int) $row['right_pv'],
+        'cumulativeLeftPv' => (int) ($row['cumulative_left_pv'] ?? 0),
+        'cumulativeRightPv' => (int) ($row['cumulative_right_pv'] ?? 0),
     ];
 }
 
@@ -230,6 +236,8 @@ json_out([
         'commissions' => array_sum($mix),
         'pending' => $pending,
         'transactions' => count($transactions),
+        'cumulativeLeftPv' => array_sum(array_map(static fn ($m) => (int) ($m['cumulativeLeftPv'] ?? 0), $members)),
+        'cumulativeRightPv' => array_sum(array_map(static fn ($m) => (int) ($m['cumulativeRightPv'] ?? 0), $members)),
         'mix' => [
             $mix['Direct Referral'] ?? 0,
             $mix['Indirect Referral'] ?? 0,
@@ -239,4 +247,40 @@ json_out([
     ],
     'growth' => $growth,
     'activity' => $activity,
+    'pvAwards' => (static function () use ($pdo): array {
+        $active = 0;
+        try {
+            $active = (int) $pdo->query("SELECT COUNT(*) FROM pv_awards WHERE status = 'active'")->fetchColumn();
+        } catch (Throwable $e) {
+            $active = 0;
+        }
+        $recent = [];
+        try {
+            $rows = $pdo->query(
+                "SELECT g.granted_at, g.cash_amount, g.material_prize, a.title,
+                        u.first_name, u.last_name, u.member_code
+                 FROM pv_award_grants g
+                 LEFT JOIN pv_awards a ON a.id = g.award_id
+                 LEFT JOIN users u ON u.id = g.user_id
+                 ORDER BY g.id DESC
+                 LIMIT 8"
+            )->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $row) {
+                $name = trim(((string) ($row['first_name'] ?? '')) . ' ' . ((string) ($row['last_name'] ?? '')));
+                $recent[] = [
+                    'when' => (string) ($row['granted_at'] ?? ''),
+                    'member' => $name !== '' ? $name : (string) ($row['member_code'] ?? ''),
+                    'title' => (string) ($row['title'] ?? 'Award'),
+                    'cashAmount' => round((float) ($row['cash_amount'] ?? 0), 2),
+                    'materialPrize' => (string) ($row['material_prize'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {
+            $recent = [];
+        }
+        return [
+            'activeCount' => $active,
+            'recentGrants' => $recent,
+        ];
+    })(),
 ]);

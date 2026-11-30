@@ -206,14 +206,6 @@
         node.textContent = pkg.name;
       }
     });
-    var awardRank = (session().award_rank || session().awardRank || window.__zenvitaAwardRank || "Member");
-    document.querySelectorAll("[data-user-award-rank]").forEach(function (node) {
-      if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
-        node.value = awardRank;
-      } else {
-        node.textContent = awardRank;
-      }
-    });
   }
 
   function initNotifications() {
@@ -342,6 +334,8 @@
       statTeam: String(TEAM.length),
       statLeft: Number(TREE.leftPv || 0).toLocaleString("en-NG"),
       statRight: Number(TREE.rightPv || 0).toLocaleString("en-NG"),
+      statCumLeft: Number((window.__zenvitaCumulative && window.__zenvitaCumulative.left) || 0).toLocaleString("en-NG"),
+      statCumRight: Number((window.__zenvitaCumulative && window.__zenvitaCumulative.right) || 0).toLocaleString("en-NG"),
       teamLeftCount: String(TEAM.filter(function (person) { return person.side === "left"; }).length),
       teamRightCount: String(TEAM.filter(function (person) { return person.side === "right"; }).length),
       teamActive: String(active),
@@ -357,6 +351,14 @@
         node.textContent = values[id];
       }
     });
+    var awards = window.__zenvitaPvAwards || [];
+    var earnedEl = document.getElementById("statAwardsEarned");
+    if (earnedEl) {
+      var earnedCount = awards.filter(function (row) { return !!row.earned; }).length;
+      earnedEl.textContent = awards.length
+        ? (earnedCount + " / " + awards.length + " earned")
+        : "View awards";
+    }
     var link = document.getElementById("referralLink");
     if (link) {
       var code = session().memberCode || (window.__zenvitaUser && window.__zenvitaUser.member_code) || "ZGV00002";
@@ -369,6 +371,33 @@
       body.innerHTML = COMMISSIONS.slice(0, 5).map(commissionRow).join("");
     }
     initCharts();
+  }
+
+  function initAwardsPage() {
+    var mount = document.getElementById("memberAwardsMount");
+    if (!mount) {
+      return;
+    }
+    var cum = window.__zenvitaCumulative || { left: 0, right: 0 };
+    var leftEl = document.getElementById("awardPageCumLeft");
+    var rightEl = document.getElementById("awardPageCumRight");
+    var earnedEl = document.getElementById("awardPageEarnedCount");
+    var totalEl = document.getElementById("awardPageTotalCount");
+    if (leftEl) {
+      leftEl.textContent = Number(cum.left || 0).toLocaleString("en-NG");
+    }
+    if (rightEl) {
+      rightEl.textContent = Number(cum.right || 0).toLocaleString("en-NG");
+    }
+    var awards = window.__zenvitaPvAwards || [];
+    var earnedCount = awards.filter(function (row) { return !!row.earned; }).length;
+    if (earnedEl) {
+      earnedEl.textContent = String(earnedCount);
+    }
+    if (totalEl) {
+      totalEl.textContent = "of " + awards.length + " active";
+    }
+    paintMemberAwards(awards);
   }
 
   function commissionRow(row) {
@@ -1181,6 +1210,41 @@
     TREE.pv = pkg.pv;
   }
 
+  function paintMemberAwards(awards) {
+    var mount = document.getElementById("memberAwardsMount");
+    if (!mount) {
+      return;
+    }
+    if (!awards || !awards.length) {
+      mount.innerHTML = '<p class="mb-0 text-muted">No PV awards are available yet.</p>';
+      return;
+    }
+    mount.innerHTML = awards.map(function (award) {
+      var img = award.imageUrl
+        ? '<img src="../' + Z.escapeHtml(award.imageUrl) + '" alt="">'
+        : '';
+      var rewards = [];
+      if (Number(award.cashAmount) > 0) {
+        rewards.push(Z.formatNaira(award.cashAmount));
+      }
+      if (award.materialPrize) {
+        rewards.push(Z.escapeHtml(award.materialPrize));
+      }
+      return '<article class="award-card' + (award.earned ? ' is-earned' : '') + '">'
+        + img
+        + '<strong>' + Z.escapeHtml(award.title || 'Award') + '</strong>'
+        + (award.earned ? '<div class="text-success small">Earned' + (award.grantedAt ? ' · ' + Z.escapeHtml(award.grantedAt) : '') + '</div>' : '')
+        + '<div class="small text-muted">' + Z.escapeHtml(award.description || '') + '</div>'
+        + '<div class="mt-2 small">Needs ' + Number(award.leftPvRequired || 0).toLocaleString("en-NG") + ' left / '
+        + Number(award.rightPvRequired || 0).toLocaleString("en-NG") + ' right cumulative PV</div>'
+        + '<div class="mt-1 small">' + (rewards.join(' · ') || '—') + '</div>'
+        + '<div class="award-progress">'
+        + '<div>Left progress ' + Number(award.progressLeft || 0) + '%</div><div class="bar"><span style="width:' + Number(award.progressLeft || 0) + '%"></span></div>'
+        + '<div>Right progress ' + Number(award.progressRight || 0) + '%</div><div class="bar"><span style="width:' + Number(award.progressRight || 0) + '%"></span></div>'
+        + '</div></article>';
+    }).join('');
+  }
+
   function applyPayload(payload) {
     window.__zenvitaServer = true;
     window.__zenvitaUser = payload.user;
@@ -1192,6 +1256,12 @@
       window.__zenvitaUser = payload.user;
     }
     window.__zenvitaMinWithdrawal = Number(payload.min_withdrawal) || 1000;
+    window.__zenvitaCumulative = {
+      left: Number(payload.cumulative_left_pv || 0),
+      right: Number(payload.cumulative_right_pv || 0)
+    };
+    window.__zenvitaPvAwards = payload.pv_awards || [];
+    paintMemberAwards(window.__zenvitaPvAwards);
     if (payload.tree && payload.tree.id) {
       TREE = payload.tree;
       PEOPLE = flatten(TREE);
@@ -1711,6 +1781,7 @@
     fillIdentity();
     initNotifications();
     initOverview();
+    initAwardsPage();
     initEagleLands();
     initTree("treeSearch");
     initNetworkPage();

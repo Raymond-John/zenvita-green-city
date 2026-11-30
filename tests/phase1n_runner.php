@@ -466,6 +466,120 @@ t_assert(
     ])
 );
 
+// ----- Cumulative PV + PV awards -----
+reset_test_db();
+$pdo = db();
+ensure_pv_awards_schema($pdo);
+$pdo->prepare(
+    "INSERT INTO pv_awards (title, description, left_pv_required, right_pv_required, cash_amount, material_prize, sort_order, status)
+     VALUES ('Builder Award', 'Test award', 150, 150, 5000.00, 'Gift hamper', 1, 'active')"
+)->execute();
+$awardId = (int) $pdo->lastInsertId();
+$pdo->prepare(
+    "INSERT INTO pv_awards (title, description, left_pv_required, right_pv_required, cash_amount, material_prize, sort_order, status)
+     VALUES ('Material Only', 'No cash', 300, 300, 0, 'Phone', 2, 'active')"
+)->execute();
+$materialAwardId = (int) $pdo->lastInsertId();
+
+// Place two children under root so add_leg_pv can credit root on both sides
+$pdo->prepare(
+    "INSERT INTO users (member_code, username, email, phone, password_hash, first_name, last_name, role, package_id, sponsor_id, parent_id, binary_side, status, personal_pv)
+     VALUES ('ZGVCL1', 'cumleft', 'cumleft@example.test', '08011110001', 'x', 'Cum', 'Left', 'member', 1, 1, 1, 'left', 'active', 150)"
+)->execute();
+$leftChild = (int) $pdo->lastInsertId();
+$pdo->prepare('INSERT INTO wallets (user_id, available_balance) VALUES (?, 0)')->execute([$leftChild]);
+$pdo->prepare(
+    "INSERT INTO users (member_code, username, email, phone, password_hash, first_name, last_name, role, package_id, sponsor_id, parent_id, binary_side, status, personal_pv)
+     VALUES ('ZGVCR1', 'cumright', 'cumright@example.test', '08011110002', 'x', 'Cum', 'Right', 'member', 1, 1, 1, 'right', 'active', 150)"
+)->execute();
+$rightChild = (int) $pdo->lastInsertId();
+$pdo->prepare('INSERT INTO wallets (user_id, available_balance) VALUES (?, 0)')->execute([$rightChild]);
+
+$pdo->beginTransaction();
+add_leg_pv($pdo, 1, 'left', 150);
+add_leg_pv($pdo, 1, 'right', 150);
+$pdo->commit();
+
+$cumL = (int) $pdo->query('SELECT cumulative_left_pv FROM users WHERE id = 1')->fetchColumn();
+$cumR = (int) $pdo->query('SELECT cumulative_right_pv FROM users WHERE id = 1')->fetchColumn();
+$resL = (int) $pdo->query('SELECT left_pv FROM users WHERE id = 1')->fetchColumn();
+$resR = (int) $pdo->query('SELECT right_pv FROM users WHERE id = 1')->fetchColumn();
+t_assert('Awards: cumulative PV increments with add_leg_pv', $cumL === 150 && $cumR === 150, "L=$cumL R=$cumR");
+t_assert('Awards: residual PV also increments', $resL === 150 && $resR === 150, "L=$resL R=$resR");
+
+$grantCount = (int) $pdo->query('SELECT COUNT(*) FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $awardId)->fetchColumn();
+$balAfterAward = (float) $pdo->query('SELECT available_balance FROM wallets WHERE user_id = 1')->fetchColumn();
+$awardComm = (int) $pdo->query("SELECT COUNT(*) FROM commissions WHERE user_id = 1 AND commission_type = 'Award'")->fetchColumn();
+t_assert('Awards: cash award granted once with wallet credit', $grantCount === 1 && abs($balAfterAward - 5000) < 0.001 && $awardComm === 1, "grants=$grantCount bal=$balAfterAward");
+
+// Pairing deducts residual but not cumulative
+$pdo->beginTransaction();
+settle_binary_pairing($pdo, 1); // 150/150 with pair_pv 60 => 2 pairs if daily allows; package has daily_pairs 10, pair_amount 3000
+$pdo->commit();
+$cumAfterPair = [
+    (int) $pdo->query('SELECT cumulative_left_pv FROM users WHERE id = 1')->fetchColumn(),
+    (int) $pdo->query('SELECT cumulative_right_pv FROM users WHERE id = 1')->fetchColumn(),
+];
+$resAfterPair = [
+    (int) $pdo->query('SELECT left_pv FROM users WHERE id = 1')->fetchColumn(),
+    (int) $pdo->query('SELECT right_pv FROM users WHERE id = 1')->fetchColumn(),
+];
+t_assert('Awards: pairing does not reduce cumulative PV', $cumAfterPair[0] === 150 && $cumAfterPair[1] === 150, json_encode($cumAfterPair));
+t_assert('Awards: pairing reduces residual PV', $resAfterPair[0] < 150 && $resAfterPair[1] < 150, json_encode($resAfterPair));
+
+// Re-evaluate does not double-pay
+$pdo->beginTransaction();
+$again = evaluate_pv_awards($pdo, 1);
+$pdo->commit();
+$grantCount2 = (int) $pdo->query('SELECT COUNT(*) FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $awardId)->fetchColumn();
+t_assert('Awards: one-time grant (no double pay)', $again === [] && $grantCount2 === 1);
+
+// Material-only award after more cumulative PV
+$pdo->beginTransaction();
+add_leg_pv($pdo, 1, 'left', 150);
+add_leg_pv($pdo, 1, 'right', 150);
+$pdo->commit();
+$matGrant = (int) $pdo->query('SELECT COUNT(*) FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $materialAwardId)->fetchColumn();
+$matCash = (float) $pdo->query('SELECT cash_amount FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $materialAwardId)->fetchColumn();
+t_assert('Awards: material-only grant without extra cash requirement', $matGrant === 1 && abs($matCash) < 0.001);
+
+// Missing wallet for cash award rolls back with caller txn
+reset_test_db();
+$pdo = db();
+ensure_pv_awards_schema($pdo);
+$pdo->prepare(
+    "INSERT INTO pv_awards (title, description, left_pv_required, right_pv_required, cash_amount, material_prize, status)
+     VALUES ('Wallet Need', '', 50, 50, 1000, '', 'active')"
+)->execute();
+$pdo->prepare('UPDATE users SET cumulative_left_pv = 50, cumulative_right_pv = 50 WHERE id = 1')->execute();
+$pdo->prepare('DELETE FROM wallets WHERE user_id = 1')->execute();
+$commBeforeAward = (int) $pdo->query('SELECT COUNT(*) FROM commissions')->fetchColumn();
+$pdo->beginTransaction();
+$missingAwardThrew = false;
+$missingAwardCode = '';
+try {
+    evaluate_pv_awards($pdo, 1);
+    $pdo->commit();
+} catch (RuntimeException $e) {
+    $missingAwardThrew = true;
+    $missingAwardCode = $e->getMessage();
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+}
+t_assert(
+    'Awards: missing wallet throws AWARD_WALLET_MISSING',
+    $missingAwardThrew && $missingAwardCode === 'AWARD_WALLET_MISSING',
+    $missingAwardCode
+);
+$commAfterAwardFail = (int) $pdo->query('SELECT COUNT(*) FROM commissions')->fetchColumn();
+$grantAfterFail = (int) $pdo->query('SELECT COUNT(*) FROM pv_award_grants')->fetchColumn();
+t_assert(
+    'Awards: missing wallet leaves no orphan grant/commission after rollback',
+    $commAfterAwardFail === $commBeforeAward && $grantAfterFail === 0,
+    "comm $commBeforeAward->$commAfterAwardFail grants=$grantAfterFail"
+);
+
 // ----- Registration payment binding / tamper -----
 reset_test_db();
 $pdo = db();

@@ -258,7 +258,7 @@ function ensure_package_description_column(?PDO $pdo = null): void
     $col = $pdo->query("SHOW COLUMNS FROM packages LIKE 'description'")->fetch();
     if (!$col) {
         apply_runtime_ddl('SCHEMA_PACKAGE_DESCRIPTION_MISSING', static function () use ($pdo): void {
-            $pdo->exec("ALTER TABLE packages ADD COLUMN description TEXT NOT NULL DEFAULT '' AFTER name");
+        $pdo->exec("ALTER TABLE packages ADD COLUMN description TEXT NOT NULL DEFAULT '' AFTER name");
         });
     }
     $done = true;
@@ -365,28 +365,28 @@ function ensure_product_landing_columns(?PDO $pdo = null): void
     $landingExists = (bool) $pdo->query("SHOW TABLES LIKE 'landing_features'")->fetch();
     if ($missing !== [] || !$landingExists) {
         apply_runtime_ddl('SCHEMA_PRODUCT_LANDING_MISSING', static function () use ($pdo, $cols, $landingExists): void {
-            if (!in_array('features', $cols, true)) {
-                $pdo->exec("ALTER TABLE products ADD COLUMN features TEXT NOT NULL DEFAULT '[]' AFTER description");
-            }
-            if (!in_array('sort_order', $cols, true)) {
-                $pdo->exec('ALTER TABLE products ADD COLUMN sort_order INT NOT NULL DEFAULT 0 AFTER status');
-            }
-            if (!in_array('show_on_landing', $cols, true)) {
-                $pdo->exec("ALTER TABLE products ADD COLUMN show_on_landing TINYINT(1) NOT NULL DEFAULT 1 AFTER sort_order");
-            }
-            if (!in_array('image_path', $cols, true)) {
-                $pdo->exec('ALTER TABLE products ADD COLUMN image_path VARCHAR(255) NULL DEFAULT NULL AFTER description');
-            }
+    if (!in_array('features', $cols, true)) {
+        $pdo->exec("ALTER TABLE products ADD COLUMN features TEXT NOT NULL DEFAULT '[]' AFTER description");
+    }
+    if (!in_array('sort_order', $cols, true)) {
+        $pdo->exec('ALTER TABLE products ADD COLUMN sort_order INT NOT NULL DEFAULT 0 AFTER status');
+    }
+    if (!in_array('show_on_landing', $cols, true)) {
+        $pdo->exec("ALTER TABLE products ADD COLUMN show_on_landing TINYINT(1) NOT NULL DEFAULT 1 AFTER sort_order");
+    }
+    if (!in_array('image_path', $cols, true)) {
+        $pdo->exec('ALTER TABLE products ADD COLUMN image_path VARCHAR(255) NULL DEFAULT NULL AFTER description');
+    }
             if (!$landingExists) {
-                $pdo->exec(
-                    "CREATE TABLE IF NOT EXISTS landing_features (
-                        id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                        title VARCHAR(160) NOT NULL,
-                        sort_order INT NOT NULL DEFAULT 0,
-                        status ENUM('active','inactive') NOT NULL DEFAULT 'active',
-                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-                );
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS landing_features (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(160) NOT NULL,
+            sort_order INT NOT NULL DEFAULT 0,
+            status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
             }
         });
     }
@@ -401,10 +401,10 @@ function ensure_smtp_settings(?PDO $pdo = null): void
     }
     $pdo = $pdo ?: db();
     if (app_allows_runtime_ddl()) {
-        try {
-            $pdo->exec('ALTER TABLE settings MODIFY setting_value TEXT NOT NULL');
-        } catch (Throwable $e) {
-            // Column may already be TEXT or migration may lack privilege; ignore.
+    try {
+        $pdo->exec('ALTER TABLE settings MODIFY setting_value TEXT NOT NULL');
+    } catch (Throwable $e) {
+        // Column may already be TEXT or migration may lack privilege; ignore.
         }
     }
     // Hostinger webmail SMTP defaults
@@ -514,6 +514,231 @@ function delete_product_image_file(?string $imagePath): void
     }
 }
 
+function award_image_public_url(?string $imagePath): string
+{
+    return product_image_public_url($imagePath);
+}
+
+function award_uploads_dir(): string
+{
+    $dir = BASE_PATH . '/public/assets/uploads/awards';
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+    }
+    return $dir;
+}
+
+function store_award_image_upload(array $file, ?string $oldPath = null): string
+{
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return (string) ($oldPath ?? '');
+    }
+    if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+        throw new RuntimeException('Image upload failed.');
+    }
+    $tmp = (string) ($file['tmp_name'] ?? '');
+    if ($tmp === '' || !is_uploaded_file($tmp)) {
+        throw new RuntimeException('Invalid uploaded image.');
+    }
+    $size = (int) ($file['size'] ?? 0);
+    if ($size < 1 || $size > 3 * 1024 * 1024) {
+        throw new RuntimeException('Image must be between 1 byte and 3 MB.');
+    }
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($tmp) ?: '';
+    $map = [
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'image/gif' => 'gif',
+    ];
+    if (!isset($map[$mime])) {
+        throw new RuntimeException('Use a JPG, PNG, WEBP, or GIF image.');
+    }
+    $name = 'award_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.' . $map[$mime];
+    $dest = award_uploads_dir() . DIRECTORY_SEPARATOR . $name;
+    if (!move_uploaded_file($tmp, $dest)) {
+        throw new RuntimeException('Could not save the uploaded image.');
+    }
+    if ($oldPath) {
+        delete_award_image_file($oldPath);
+    }
+    return 'uploads/awards/' . $name;
+}
+
+function delete_award_image_file(?string $imagePath): void
+{
+    $imagePath = trim((string) $imagePath);
+    if ($imagePath === '' || preg_match('#^https?://#i', $imagePath)) {
+        return;
+    }
+    $full = BASE_PATH . '/public/assets/' . ltrim(str_replace('\\', '/', $imagePath), '/');
+    $root = realpath(BASE_PATH . '/public/assets/uploads/awards');
+    $real = realpath($full);
+    if ($root && $real && str_starts_with($real, $root) && is_file($real)) {
+        @unlink($real);
+    }
+}
+
+/**
+ * Ensure cumulative PV columns + pv_awards / pv_award_grants tables.
+ * Runtime DDL is gated by app_allows_runtime_ddl().
+ */
+function ensure_pv_awards_schema(?PDO $pdo = null): void
+{
+    static $done = false;
+    $pdo = $pdo ?: db();
+    if ($done) {
+        ensure_cumulative_pv_backfill($pdo);
+        return;
+    }
+    $cols = $pdo->query('SHOW COLUMNS FROM users')->fetchAll(PDO::FETCH_COLUMN);
+    $needLeft = !in_array('cumulative_left_pv', $cols, true);
+    $needRight = !in_array('cumulative_right_pv', $cols, true);
+    if ($needLeft || $needRight) {
+        apply_runtime_ddl('SCHEMA_CUMULATIVE_PV_MISSING', static function () use ($pdo, $needLeft, $needRight): void {
+            if ($needLeft) {
+                $pdo->exec('ALTER TABLE users ADD COLUMN cumulative_left_pv INT UNSIGNED NOT NULL DEFAULT 0 AFTER left_pv');
+            }
+            if ($needRight) {
+                $pdo->exec('ALTER TABLE users ADD COLUMN cumulative_right_pv INT UNSIGNED NOT NULL DEFAULT 0 AFTER right_pv');
+            }
+        });
+    }
+
+    $awardsExist = (bool) $pdo->query("SHOW TABLES LIKE 'pv_awards'")->fetch();
+    if (!$awardsExist) {
+        apply_runtime_ddl('SCHEMA_PV_AWARDS_MISSING', static function () use ($pdo): void {
+            $pdo->exec(
+                "CREATE TABLE pv_awards (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    title VARCHAR(120) NOT NULL,
+                    description TEXT NOT NULL,
+                    left_pv_required INT UNSIGNED NOT NULL DEFAULT 0,
+                    right_pv_required INT UNSIGNED NOT NULL DEFAULT 0,
+                    cash_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+                    material_prize TEXT NOT NULL,
+                    image_path VARCHAR(255) NULL,
+                    sort_order INT NOT NULL DEFAULT 0,
+                    status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    KEY idx_pv_awards_status_sort (status, sort_order)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            );
+        });
+    }
+
+    $grantsExist = (bool) $pdo->query("SHOW TABLES LIKE 'pv_award_grants'")->fetch();
+    if (!$grantsExist) {
+        apply_runtime_ddl('SCHEMA_PV_AWARD_GRANTS_MISSING', static function () use ($pdo): void {
+            $pdo->exec(
+                "CREATE TABLE pv_award_grants (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    award_id INT UNSIGNED NOT NULL,
+                    user_id INT UNSIGNED NOT NULL,
+                    cash_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+                    material_prize TEXT NOT NULL,
+                    granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uq_pv_award_grants_award_user (award_id, user_id),
+                    KEY idx_pv_award_grants_user (user_id),
+                    KEY idx_pv_award_grants_granted (granted_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            );
+        });
+    }
+    $done = true;
+    ensure_cumulative_pv_backfill($pdo);
+}
+
+/**
+ * Seed cumulative left/right PV from residual balances + pairing-consumed PV.
+ * Pairing deducts the same PV from both legs, so paired volume is added to both sides.
+ * Idempotent via GREATEST(...); gated by settings flag for one-time local/runtime use.
+ */
+function backfill_cumulative_leg_pv(?PDO $pdo = null): int
+{
+    $pdo = $pdo ?: db();
+    $sql = "UPDATE users u
+            LEFT JOIN (
+                SELECT user_id, COALESCE(SUM(pv), 0) AS paired_pv
+                FROM commissions
+                WHERE commission_type = 'Pairing'
+                GROUP BY user_id
+            ) p ON p.user_id = u.id
+            SET u.cumulative_left_pv = GREATEST(
+                    COALESCE(u.cumulative_left_pv, 0),
+                    COALESCE(u.left_pv, 0) + COALESCE(p.paired_pv, 0)
+                ),
+                u.cumulative_right_pv = GREATEST(
+                    COALESCE(u.cumulative_right_pv, 0),
+                    COALESCE(u.right_pv, 0) + COALESCE(p.paired_pv, 0)
+                )
+            WHERE u.role = 'member'";
+    $pdo->exec($sql);
+    return (int) $pdo->query(
+        'SELECT COUNT(*) FROM users
+         WHERE role = \'member\'
+           AND (cumulative_left_pv > 0 OR cumulative_right_pv > 0)'
+    )->fetchColumn();
+}
+
+function ensure_cumulative_pv_backfill(?PDO $pdo = null): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $pdo = $pdo ?: db();
+    try {
+        $flag = setting('cumulative_pv_backfilled_v1', '0');
+    } catch (Throwable $e) {
+        $done = true;
+        return;
+    }
+    if ($flag === '1') {
+        $done = true;
+        return;
+    }
+
+    // Reconstruct lifetime leg PV: residual + PV already consumed by pairing (both legs).
+    if ($flag !== 'pending_awards') {
+        backfill_cumulative_leg_pv($pdo);
+        $pdo->prepare(
+            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+        )->execute(['cumulative_pv_backfilled_v1', 'pending_awards']);
+    }
+
+    // Award grants need their own transactions — skip while a caller txn is open.
+    if ($pdo->inTransaction()) {
+        return;
+    }
+
+    $ids = $pdo->query(
+        'SELECT id FROM users
+         WHERE role = \'member\'
+           AND (cumulative_left_pv > 0 OR cumulative_right_pv > 0)'
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($ids as $uid) {
+        try {
+            $pdo->beginTransaction();
+            evaluate_pv_awards($pdo, (int) $uid);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+        }
+    }
+
+    $pdo->prepare(
+        'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+    )->execute(['cumulative_pv_backfilled_v1', '1']);
+    $done = true;
+}
+
 function parse_feature_list($raw): array
 {
     if (is_array($raw)) {
@@ -550,15 +775,15 @@ function ensure_registration_payments_table(?PDO $pdo = null): void
     $tableExists = (bool) $pdo->query("SHOW TABLES LIKE 'registration_payments'")->fetch();
     if (!$tableExists) {
         apply_runtime_ddl('SCHEMA_REGISTRATION_PAYMENTS_MISSING', static function () use ($pdo): void {
-            $pdo->exec(
-                "CREATE TABLE IF NOT EXISTS registration_payments (
-                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                    reference VARCHAR(64) NOT NULL,
-                    paystack_reference VARCHAR(64) NULL,
-                    email VARCHAR(120) NOT NULL,
-                    amount DECIMAL(12,2) NOT NULL,
-                    package_id INT UNSIGNED NOT NULL,
-                    package_name VARCHAR(80) NOT NULL,
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS registration_payments (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            reference VARCHAR(64) NOT NULL,
+            paystack_reference VARCHAR(64) NULL,
+            email VARCHAR(120) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            package_id INT UNSIGNED NOT NULL,
+            package_name VARCHAR(80) NOT NULL,
                     payment_method VARCHAR(20) NOT NULL DEFAULT 'paystack',
                     proof_path VARCHAR(255) NULL,
                     notes VARCHAR(255) NOT NULL DEFAULT '',
@@ -566,17 +791,17 @@ function ensure_registration_payments_table(?PDO $pdo = null): void
                     reviewed_by INT UNSIGNED NULL,
                     reviewed_at DATETIME NULL,
                     status ENUM('pending','paid','registered','funded','rejected') NOT NULL DEFAULT 'pending',
-                    user_id INT UNSIGNED NULL,
-                    funded_by INT UNSIGNED NULL,
-                    funded_at DATETIME NULL,
-                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    UNIQUE KEY uq_reg_pay_reference (reference),
-                    KEY idx_reg_pay_status (status),
-                    KEY idx_reg_pay_email (email),
-                    KEY idx_reg_pay_user (user_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-            );
+            user_id INT UNSIGNED NULL,
+            funded_by INT UNSIGNED NULL,
+            funded_at DATETIME NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_reg_pay_reference (reference),
+            KEY idx_reg_pay_status (status),
+            KEY idx_reg_pay_email (email),
+            KEY idx_reg_pay_user (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
         });
     }
 
@@ -1717,9 +1942,13 @@ function current_user(): ?array
         return null;
     }
     ensure_award_rank_schema();
+    ensure_pv_awards_schema();
     $stmt = db()->prepare(
         'SELECT u.id, u.member_code, u.username, u.email, u.phone, u.first_name, u.last_name,
-                u.role, u.status, u.personal_pv, u.left_pv, u.right_pv, u.binary_side,
+                u.role, u.status, u.personal_pv, u.left_pv, u.right_pv,
+                COALESCE(u.cumulative_left_pv, 0) AS cumulative_left_pv,
+                COALESCE(u.cumulative_right_pv, 0) AS cumulative_right_pv,
+                u.binary_side,
                 u.city, u.country, u.bank_name, u.account_name, u.account_number,
                 u.award_rank,
                 p.code AS package_code, p.name AS package_name,
@@ -1853,7 +2082,7 @@ function ensure_store_sales_bonus_schema(?PDO $pdo = null): void
     }
     $pdo = $pdo ?: db();
 
-    // Never run DDL inside an active transaction � MySQL implicitly commits on CREATE TABLE.
+    // Never run DDL inside an active transaction � MySQL implicitly commits on CREATE TABLE.
     $tableExists = (bool) $pdo->query(
         "SELECT 1
          FROM information_schema.tables
@@ -2184,7 +2413,7 @@ function withdrawal_split(float $cashAmount, ?array $user = null): array
     $reservePercent = (float) $policy['reservePercent'];
     $cash = round($cashAmount, 2);
     if ($reservePercent <= 0 || $cashPercent <= 0 || empty($policy['eagleLandsSplit'])) {
-        return [
+    return [
             'cash' => $cash,
             'reserved' => 0.0,
             'total' => $cash,
@@ -2382,18 +2611,29 @@ function process_upline_pairing(PDO $pdo, int $startParentId): array
 if (!function_exists('add_leg_pv')) {
     function add_leg_pv(PDO $pdo, int $parentId, string $side, int $pv): void
     {
-        $update = $pdo->prepare('UPDATE users SET left_pv = left_pv + ? WHERE id = ?');
-        $updateRight = $pdo->prepare('UPDATE users SET right_pv = right_pv + ? WHERE id = ?');
+        ensure_pv_awards_schema($pdo);
+        $updateLeft = $pdo->prepare(
+            'UPDATE users
+             SET left_pv = left_pv + ?, cumulative_left_pv = cumulative_left_pv + ?
+             WHERE id = ?'
+        );
+        $updateRight = $pdo->prepare(
+            'UPDATE users
+             SET right_pv = right_pv + ?, cumulative_right_pv = cumulative_right_pv + ?
+             WHERE id = ?'
+        );
         $parent = $pdo->prepare('SELECT parent_id, binary_side FROM users WHERE id = ?');
         $current = $parentId;
         $leg = $side;
         $guard = 0;
+        $touched = [];
         while ($current && $guard < 60) {
             if ($leg === 'left') {
-                $update->execute([$pv, $current]);
+                $updateLeft->execute([$pv, $pv, $current]);
             } else {
-                $updateRight->execute([$pv, $current]);
+                $updateRight->execute([$pv, $pv, $current]);
             }
+            $touched[(int) $current] = true;
             $parent->execute([$current]);
             $row = $parent->fetch();
             if (!$row || empty($row['parent_id'])) {
@@ -2403,7 +2643,122 @@ if (!function_exists('add_leg_pv')) {
             $current = (int) $row['parent_id'];
             $guard++;
         }
+        foreach (array_keys($touched) as $userId) {
+            evaluate_pv_awards($pdo, (int) $userId);
+        }
     }
+}
+
+/**
+ * Grant active PV awards once when cumulative left/right thresholds are met.
+ * Caller owns the transaction. Cash credits require a locked wallet row.
+ *
+ * @return list<array{award_id:int,title:string,cash_amount:float,material_prize:string}>
+ */
+function evaluate_pv_awards(PDO $pdo, int $userId): array
+{
+    if ($userId < 1) {
+        return [];
+    }
+    ensure_pv_awards_schema($pdo);
+
+    $userStmt = $pdo->prepare(
+        'SELECT id, cumulative_left_pv, cumulative_right_pv, status
+         FROM users
+         WHERE id = ? AND role = \'member\'
+         LIMIT 1'
+    );
+    $userStmt->execute([$userId]);
+    $user = $userStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$user || ($user['status'] ?? '') !== 'active') {
+        return [];
+    }
+
+    $cumLeft = (int) ($user['cumulative_left_pv'] ?? 0);
+    $cumRight = (int) ($user['cumulative_right_pv'] ?? 0);
+
+    $awards = $pdo->query(
+        "SELECT id, title, left_pv_required, right_pv_required, cash_amount, material_prize
+         FROM pv_awards
+         WHERE status = 'active'
+         ORDER BY sort_order ASC, left_pv_required ASC, right_pv_required ASC, id ASC"
+    )->fetchAll(PDO::FETCH_ASSOC);
+
+    if ($awards === []) {
+        return [];
+    }
+
+    $grantedStmt = $pdo->prepare('SELECT award_id FROM pv_award_grants WHERE user_id = ?');
+    $grantedStmt->execute([$userId]);
+    $already = [];
+    foreach ($grantedStmt->fetchAll(PDO::FETCH_COLUMN) as $aid) {
+        $already[(int) $aid] = true;
+    }
+
+    $insertGrant = $pdo->prepare(
+        'INSERT INTO pv_award_grants (award_id, user_id, cash_amount, material_prize, granted_at)
+         VALUES (?, ?, ?, ?, NOW())'
+    );
+    $walletLock = $pdo->prepare('SELECT user_id FROM wallets WHERE user_id = ? FOR UPDATE');
+    $walletUpd = $pdo->prepare('UPDATE wallets SET available_balance = available_balance + ? WHERE user_id = ?');
+    $commIns = $pdo->prepare(
+        'INSERT INTO commissions (user_id, source_label, commission_type, package_name, pv, amount, status, earned_on)
+         VALUES (?, ?, \'Award\', ?, 0, ?, \'Approved\', CURDATE())'
+    );
+    $txIns = $pdo->prepare(
+        'INSERT INTO transactions (user_id, reference, tx_type, description, amount, status, tx_date)
+         VALUES (?, ?, \'Commission\', ?, ?, \'Approved\', CURDATE())'
+    );
+
+    $newly = [];
+    foreach ($awards as $award) {
+        $awardId = (int) $award['id'];
+        if (isset($already[$awardId])) {
+            continue;
+        }
+        $needLeft = (int) $award['left_pv_required'];
+        $needRight = (int) $award['right_pv_required'];
+        if ($cumLeft < $needLeft || $cumRight < $needRight) {
+            continue;
+        }
+
+        $cash = round((float) $award['cash_amount'], 2);
+        $material = trim((string) ($award['material_prize'] ?? ''));
+        $title = trim((string) ($award['title'] ?? 'PV Award'));
+
+        try {
+            $insertGrant->execute([$awardId, $userId, $cash, $material]);
+        } catch (PDOException $e) {
+            // Unique (award_id, user_id) race — already granted.
+            if (mysql_duplicate_key_name($e) !== '') {
+                continue;
+            }
+            throw $e;
+        }
+
+        if ($cash > 0) {
+            $walletLock->execute([$userId]);
+            if ($walletLock->fetch(PDO::FETCH_ASSOC) === false) {
+                throw new RuntimeException('AWARD_WALLET_MISSING');
+            }
+            $commIns->execute([$userId, $title, $title, $cash]);
+            $reference = 'ZGV-AWD-' . $awardId . '-' . $userId . '-' . strtoupper(bin2hex(random_bytes(3)));
+            $txIns->execute([$userId, $reference, 'PV award: ' . $title, $cash]);
+            $walletUpd->execute([$cash, $userId]);
+            if ($walletUpd->rowCount() !== 1) {
+                throw new RuntimeException('AWARD_WALLET_UPDATE_FAILED');
+            }
+        }
+
+        $newly[] = [
+            'award_id' => $awardId,
+            'title' => $title,
+            'cash_amount' => $cash,
+            'material_prize' => $material,
+        ];
+    }
+
+    return $newly;
 }
 
 if (!function_exists('pay_indirect')) {

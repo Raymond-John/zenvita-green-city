@@ -24,6 +24,19 @@ foreach ($landingProducts as $row) {
         $minPrice = $price;
     }
 }
+
+$landingAwards = [];
+try {
+    ensure_pv_awards_schema($pdo);
+    $landingAwards = $pdo->query(
+        "SELECT title, description, left_pv_required, right_pv_required, cash_amount, material_prize, image_path
+         FROM pv_awards
+         WHERE status = 'active'
+         ORDER BY sort_order ASC, left_pv_required ASC, id ASC"
+    )->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $landingAwards = [];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -52,6 +65,7 @@ foreach ($landingProducts as $row) {
     <nav class="landing-nav" aria-label="Primary">
       <a href="#about">About</a>
       <a href="#products">Products</a>
+      <a href="#awards">Awards</a>
       <a href="#how-it-works">How it works</a>
       <a href="#membership">Membership</a>
       <a class="landing-link-login" href="login">Member login</a>
@@ -173,6 +187,52 @@ foreach ($landingProducts as $row) {
       </div>
     </section>
 
+    <section class="landing-section landing-awards" id="awards" aria-labelledby="awards-title">
+      <div class="landing-section-inner">
+        <span class="landing-kicker">Recognition</span>
+        <h2 id="awards-title">PV awards</h2>
+        <p class="landing-lead">Build left and right team volume to unlock cash rewards and material prizes.</p>
+        <div class="landing-award-grid">
+          <?php if (!$landingAwards): ?>
+            <article class="landing-award">
+              <h3>Awards coming soon</h3>
+              <p>Active awards will appear here once published from the admin portal.</p>
+            </article>
+          <?php endif; ?>
+          <?php foreach ($landingAwards as $award): ?>
+            <?php
+              $awardImage = award_image_public_url($award['image_path'] ?? '');
+              $awardDesc = trim((string) ($award['description'] ?? ''));
+              $material = trim((string) ($award['material_prize'] ?? ''));
+              $cash = (float) ($award['cash_amount'] ?? 0);
+              $needL = (int) ($award['left_pv_required'] ?? 0);
+              $needR = (int) ($award['right_pv_required'] ?? 0);
+            ?>
+            <article class="landing-award">
+              <?php if ($awardImage !== ''): ?>
+                <div class="landing-award-media">
+                  <img src="<?= htmlspecialchars($awardImage) ?>" alt="<?= htmlspecialchars((string) $award['title']) ?>" loading="lazy">
+                </div>
+              <?php endif; ?>
+              <h3><?= htmlspecialchars((string) $award['title']) ?></h3>
+              <?php if ($awardDesc !== ''): ?>
+                <p><?= htmlspecialchars($awardDesc) ?></p>
+              <?php endif; ?>
+              <ul class="landing-award-meta">
+                <li>Left PV <?= number_format($needL) ?> · Right PV <?= number_format($needR) ?></li>
+                <?php if ($cash > 0): ?>
+                  <li>Cash reward ₦<?= number_format($cash, 0) ?></li>
+                <?php endif; ?>
+                <?php if ($material !== ''): ?>
+                  <li><?= htmlspecialchars($material) ?></li>
+                <?php endif; ?>
+              </ul>
+            </article>
+          <?php endforeach; ?>
+        </div>
+      </div>
+    </section>
+
     <section class="landing-section landing-how" id="how-it-works" aria-labelledby="how-title">
       <div class="landing-section-inner">
         <span class="landing-kicker">Platform flow</span>
@@ -249,6 +309,8 @@ foreach ($landingProducts as $row) {
       <a href="#about">About</a>
       ·
       <a href="#products">Products</a>
+      ·
+      <a href="#awards">Awards</a>
       ·
       <a href="register">Register</a>
       ·

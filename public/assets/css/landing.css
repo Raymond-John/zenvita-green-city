@@ -504,6 +504,85 @@ body.landing-page {
   letter-spacing: -0.02em;
 }
 
+.landing-awards {
+  background:
+    radial-gradient(circle at 90% 10%, rgba(198, 161, 90, 0.12), transparent 40%),
+    linear-gradient(180deg, #f7f4ec 0%, #fbfcf9 100%);
+}
+
+.landing-award-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: clamp(1.6rem, 3.5vw, 2.6rem);
+  margin-top: 2.8rem;
+}
+
+.landing-award {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1.4rem 0 0;
+  border-top: 1px solid rgba(198, 161, 90, 0.35);
+  transition: transform 0.35s ease;
+}
+
+.landing-award:hover { transform: translateY(-4px); }
+
+.landing-award h3 {
+  margin: 0;
+  font-family: var(--cv-display);
+  font-size: clamp(1.35rem, 2.4vw, 1.75rem);
+  font-weight: 600;
+  color: var(--cv-ink, #142018);
+  letter-spacing: -0.02em;
+}
+
+.landing-award p {
+  margin: 0;
+  color: #3d5343;
+  line-height: 1.55;
+}
+
+.landing-award-media {
+  margin: 0 0 0.25rem;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: #ece6d8;
+  aspect-ratio: 4 / 3;
+}
+
+.landing-award-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.landing-award-meta {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+  color: #4a5c4f;
+  font-size: 0.95rem;
+}
+
+.landing-award-meta li {
+  position: relative;
+  padding-left: 1.1rem;
+}
+
+.landing-award-meta li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.55em;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #c6a15a;
+}
+
 .landing-how {
   background:
     linear-gradient(180deg, #fff 0%, #f5f8f4 100%);
@@ -644,9 +723,11 @@ body.landing-page {
   }
   .landing-video { object-position: center 35%; animation: none; }
   .landing-product-grid,
+  .landing-award-grid,
   .landing-split,
   .landing-feature-grid,
   .landing-benefit-list { grid-template-columns: 1fr; }
+  .landing-award:hover { transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -659,5 +740,6 @@ body.landing-page {
       url("../images/cellvigor-bottle.png") center / cover no-repeat;
   }
   .landing-btn:hover,
-  .landing-product:hover { transform: none; }
+  .landing-product:hover,
+  .landing-award:hover { transform: none; }
 }

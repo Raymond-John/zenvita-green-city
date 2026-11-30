@@ -7,6 +7,8 @@ DROP TABLE IF EXISTS orders;
 DROP TABLE IF EXISTS products;
 DROP TABLE IF EXISTS stores;
 DROP TABLE IF EXISTS registration_payments;
+DROP TABLE IF EXISTS pv_award_grants;
+DROP TABLE IF EXISTS pv_awards;
 DROP TABLE IF EXISTS transactions;
 DROP TABLE IF EXISTS commissions;
 DROP TABLE IF EXISTS pairs;
@@ -48,7 +50,9 @@ CREATE TABLE users (
   status ENUM('active','inactive','suspended') NOT NULL DEFAULT 'active',
   personal_pv INT UNSIGNED NOT NULL DEFAULT 0,
   left_pv INT UNSIGNED NOT NULL DEFAULT 0,
+  cumulative_left_pv INT UNSIGNED NOT NULL DEFAULT 0,
   right_pv INT UNSIGNED NOT NULL DEFAULT 0,
+  cumulative_right_pv INT UNSIGNED NOT NULL DEFAULT 0,
   city VARCHAR(80) NOT NULL DEFAULT '',
   country VARCHAR(80) NOT NULL DEFAULT '',
   bank_name VARCHAR(80) NOT NULL DEFAULT '',
@@ -66,6 +70,34 @@ CREATE TABLE wallets (
   available_balance DECIMAL(12,2) NOT NULL DEFAULT 0,
   eagle_lands_balance DECIMAL(12,2) NOT NULL DEFAULT 0,
   CONSTRAINT fk_t_wallets_user FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE pv_awards (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(120) NOT NULL,
+  description TEXT NOT NULL,
+  left_pv_required INT UNSIGNED NOT NULL DEFAULT 0,
+  right_pv_required INT UNSIGNED NOT NULL DEFAULT 0,
+  cash_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  material_prize TEXT NOT NULL,
+  image_path VARCHAR(255) NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_pv_awards_status_sort (status, sort_order)
+);
+
+CREATE TABLE pv_award_grants (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  award_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  cash_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  material_prize TEXT NOT NULL,
+  granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_pv_award_grants_award_user (award_id, user_id),
+  KEY idx_pv_award_grants_user (user_id),
+  KEY idx_pv_award_grants_granted (granted_at)
 );
 
 CREATE TABLE settings (

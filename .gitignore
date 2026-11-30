@@ -21,6 +21,8 @@ yarn-error.log
 !/storage/framework/sessions/.gitkeep
 /public/assets/uploads/products/*
 !/public/assets/uploads/products/.gitkeep
+/public/assets/uploads/awards/*
+!/public/assets/uploads/awards/.gitkeep
 Thumbs.db
 Desktop.ini
 *.log

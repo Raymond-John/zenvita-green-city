@@ -87,12 +87,34 @@
     document.getElementById("statMembers").textContent = String(stats.members || 0);
     document.getElementById("statActive").textContent = String(stats.active || 0);
     document.getElementById("statPv").textContent = Number(stats.pv || 0).toLocaleString("en-NG");
+    var cumLeftEl = document.getElementById("statCumLeftPv");
+    if (cumLeftEl) {
+      cumLeftEl.textContent = Number(stats.cumulativeLeftPv || 0).toLocaleString("en-NG");
+    }
+    var cumRightEl = document.getElementById("statCumRightPv");
+    if (cumRightEl) {
+      cumRightEl.textContent = Number(stats.cumulativeRightPv || 0).toLocaleString("en-NG");
+    }
     document.getElementById("statCommissions").textContent = Z.formatNaira(stats.commissions || 0);
     document.getElementById("statPending").textContent = String(stats.pending || 0);
     document.getElementById("statTransactions").textContent = String(stats.transactions || 0);
     document.getElementById("recentActivity").innerHTML = (office.activity.length ? office.activity : ["No account activity yet."]).map(function (item) {
       return "<li><i></i><span>" + Z.escapeHtml(item) + "</span></li>";
     }).join("");
+    var awardsMeta = office.pvAwards || {};
+    var activeAwardsEl = document.getElementById("statActiveAwards");
+    if (activeAwardsEl) {
+      activeAwardsEl.textContent = String(awardsMeta.activeCount || 0);
+    }
+    var grantsBody = document.getElementById("adminHomeAwardGrants");
+    if (grantsBody) {
+      var grants = awardsMeta.recentGrants || [];
+      grantsBody.innerHTML = grants.length
+        ? grants.map(function (row) {
+          return "<tr><td>" + Z.escapeHtml(row.when || "") + "</td><td>" + Z.escapeHtml(row.member || "") + "</td><td>" + Z.escapeHtml(row.title || "") + "</td><td>" + Z.formatNaira(row.cashAmount || 0) + "</td><td>" + Z.escapeHtml(row.materialPrize || "—") + "</td></tr>";
+        }).join("")
+        : '<tr><td colspan="5">No award grants yet.</td></tr>';
+    }
     if (typeof Chart === "undefined") {
       return;
     }
@@ -139,9 +161,7 @@
         var statusAction = member.status === "Suspended"
           ? '<button class="btn btn-brand btn-sm" data-activate="' + member.id + '">Activate</button>'
           : '<button class="btn btn-reject btn-sm" data-suspend="' + member.id + '">Suspend</button>';
-        var rankLabel = Z.escapeHtml(member.awardRank || "Member") +
-          (typeof member.generation === "number" ? ' <small class="text-muted">(Gen ' + member.generation + ")</small>" : "");
-        return "<tr><td>" + Z.escapeHtml(member.id) + '</td><td><span class="name-with-face"><span class="person-face" aria-hidden="true">' + Z.humanFace() + '</span>' + Z.escapeHtml(member.name) + "</span></td><td>" + Z.escapeHtml(member.email) + "</td><td>" + Z.escapeHtml(member.phone) + "</td><td>" + Z.escapeHtml(member.package) + "</td><td>" + rankLabel + "</td><td>" + member.pv + '</td><td><span class="' + Z.statusClass(member.status) + '">' + Z.escapeHtml(member.status) + "</span></td><td>" + Z.escapeHtml(member.joined) + '</td><td><div class="action-row"><button class="btn btn-soft btn-sm" data-view="' + member.id + '">View</button><button class="btn btn-soft btn-sm" data-edit="' + member.id + '">Edit</button>' + statusAction + '</div></td></tr>';
+        return "<tr><td>" + Z.escapeHtml(member.id) + '</td><td><span class="name-with-face"><span class="person-face" aria-hidden="true">' + Z.humanFace() + '</span>' + Z.escapeHtml(member.name) + "</span></td><td>" + Z.escapeHtml(member.email) + "</td><td>" + Z.escapeHtml(member.phone) + "</td><td>" + Z.escapeHtml(member.package) + "</td><td>" + member.pv + '</td><td><span class="' + Z.statusClass(member.status) + '">' + Z.escapeHtml(member.status) + "</span></td><td>" + Z.escapeHtml(member.joined) + '</td><td><div class="action-row"><button class="btn btn-soft btn-sm" data-view="' + member.id + '">View</button><button class="btn btn-soft btn-sm" data-edit="' + member.id + '">Edit</button>' + statusAction + '</div></td></tr>';
       }).join("");
       document.getElementById("memberEmpty").hidden = state.total > 0;
       document.getElementById("memberTableWrap").hidden = state.total === 0;
@@ -155,10 +175,9 @@
       var list = members();
       if (view) {
         var person = list.filter(function (item) { return item.id === view.getAttribute("data-view"); })[0];
-        document.getElementById("viewMemberBody").innerHTML = ["Member ID", "Name", "Email", "Phone", "Package", "Award Rank", "PV", "Status", "Join date", "Sponsor", "Parent", "Position"].map(function (label) {
+        document.getElementById("viewMemberBody").innerHTML = ["Member ID", "Name", "Email", "Phone", "Package", "PV", "Status", "Join date", "Sponsor", "Parent", "Position"].map(function (label) {
           var key = label === "Member ID" ? "id"
             : label === "Join date" ? "joined"
-            : label === "Award Rank" ? "awardRank"
             : label.toLowerCase();
           return "<p><strong>" + label + ":</strong> " + Z.escapeHtml(person[key] || "—") + "</p>";
         }).join("");
@@ -172,9 +191,6 @@
         form.email.value = current.email;
         form.phone.value = current.phone;
         form.package.value = current.package;
-        if (form.awardRank) {
-          form.awardRank.value = current.awardRank || "Member";
-        }
         form.status.value = current.status;
         bootstrap.Modal.getOrCreateInstance(document.getElementById("editMemberModal")).show();
       }
@@ -188,7 +204,6 @@
             email: person.email,
             phone: person.phone,
             package: person.package,
-            awardRank: person.awardRank || "Member",
             status: "Suspended"
           }).then(function (payload) {
             if (!payload.ok) {
@@ -214,7 +229,6 @@
             email: actPerson.email,
             phone: actPerson.phone,
             package: actPerson.package,
-            awardRank: actPerson.awardRank || "Member",
             status: "Active"
           }).then(function (payload) {
             if (!payload.ok) {
@@ -240,7 +254,6 @@
         email: form.email.value.trim(),
         phone: form.phone.value.trim(),
         package: form.package.value,
-        awardRank: form.awardRank ? form.awardRank.value : "Member",
         status: form.status.value
       }).then(function (payload) {
         if (!payload.ok) {
@@ -1661,6 +1674,217 @@
     loadEmailOffice(false);
   }
 
+  function initAwards() {
+    var form = document.getElementById("adminAwardForm");
+    if (!form || form.dataset.awardsBound === "1") {
+      return;
+    }
+    form.dataset.awardsBound = "1";
+    var body = document.getElementById("adminAwardBody");
+    var grantBody = document.getElementById("adminAwardGrantBody");
+    var errEl = document.getElementById("awardFormError");
+    var okEl = document.getElementById("awardFormSuccess");
+    var preview = document.getElementById("awardImagePreview");
+    var formTitle = document.getElementById("awardFormTitle");
+    var state = { awards: [], grants: [] };
+
+    function setMsg(error, success) {
+      if (errEl) {
+        errEl.textContent = error || "";
+      }
+      if (okEl) {
+        okEl.hidden = !success;
+        okEl.textContent = success || "";
+      }
+    }
+
+    function resetForm(keepSuccess) {
+      form.reset();
+      document.getElementById("awardId").value = "";
+      document.getElementById("awardLeftPv").value = "1500";
+      document.getElementById("awardRightPv").value = "1500";
+      document.getElementById("awardCash").value = "80000";
+      document.getElementById("awardSort").value = "0";
+      document.getElementById("awardStatus").value = "active";
+      document.getElementById("awardRemoveImage").checked = false;
+      var imageInput = document.getElementById("awardImage");
+      if (imageInput) {
+        imageInput.value = "";
+      }
+      if (preview) {
+        preview.innerHTML = "";
+      }
+      if (formTitle) {
+        formTitle.textContent = "Add award";
+      }
+      if (!keepSuccess) {
+        setMsg("", "");
+      }
+    }
+
+    function paint() {
+      if (!body) {
+        return;
+      }
+      if (!state.awards.length) {
+        body.innerHTML = '<tr><td colspan="6">No awards yet. Add one on the left.</td></tr>';
+      } else {
+        body.innerHTML = state.awards.map(function (row) {
+          var img = row.imageUrl
+            ? '<img src="../' + Z.escapeHtml(row.imageUrl) + '" alt="" width="40" height="40" style="object-fit:cover;border-radius:8px;">'
+            : "—";
+          var rewards = [];
+          if (Number(row.cashAmount) > 0) {
+            rewards.push(Z.formatNaira(row.cashAmount));
+          }
+          if (row.materialPrize) {
+            rewards.push(Z.escapeHtml(row.materialPrize));
+          }
+          return "<tr data-id=\"" + row.id + "\">"
+            + "<td>" + img + "</td>"
+            + "<td><strong>" + Z.escapeHtml(row.title) + "</strong><div class=\"text-muted small\">" + Z.escapeHtml(row.description || "") + "</div></td>"
+            + "<td>" + Number(row.leftPvRequired).toLocaleString("en-NG") + " / " + Number(row.rightPvRequired).toLocaleString("en-NG") + "</td>"
+            + "<td>" + (rewards.join(" · ") || "—") + "</td>"
+            + "<td><span class=\"" + Z.statusClass(row.status === "active" ? "Approved" : "Pending") + "\">" + Z.escapeHtml(row.status) + "</span></td>"
+            + "<td class=\"action-row\"><button type=\"button\" class=\"btn btn-sm btn-outline-brand\" data-edit=\"" + row.id + "\">Edit</button>"
+            + "<button type=\"button\" class=\"btn btn-sm btn-reject\" data-delete=\"" + row.id + "\">Delete</button></td></tr>";
+        }).join("");
+      }
+      if (grantBody) {
+        grantBody.innerHTML = state.grants.length
+          ? state.grants.map(function (row) {
+            return "<tr><td>" + Z.escapeHtml(row.grantedAt || "") + "</td><td>" + Z.escapeHtml(row.member || "") + (row.memberCode ? " <small>(" + Z.escapeHtml(row.memberCode) + ")</small>" : "") + "</td><td>" + Z.escapeHtml(row.awardTitle || "") + "</td><td>" + Z.formatNaira(row.cashAmount || 0) + "</td><td>" + Z.escapeHtml(row.materialPrize || "—") + "</td></tr>";
+          }).join("")
+          : '<tr><td colspan="5">No grants yet.</td></tr>';
+      }
+    }
+
+    function loadAwards() {
+      return fetch("../api/admin-awards.php", { credentials: "same-origin" })
+        .then(function (res) {
+          if (res.status === 401 || res.status === 403) {
+            window.location.href = "login";
+            return null;
+          }
+          return res.json();
+        })
+        .then(function (data) {
+          if (!data || !data.ok) {
+            setMsg((data && data.error) || "Could not load awards.", "");
+            return;
+          }
+          state.awards = data.awards || [];
+          state.grants = data.grants || [];
+          paint();
+        });
+    }
+
+    body.addEventListener("click", function (event) {
+      var editId = event.target.getAttribute("data-edit");
+      var deleteId = event.target.getAttribute("data-delete");
+      if (editId) {
+        var row = state.awards.filter(function (item) {
+          return String(item.id) === String(editId);
+        })[0];
+        if (!row) {
+          return;
+        }
+        document.getElementById("awardId").value = row.id;
+        document.getElementById("awardTitle").value = row.title || "";
+        document.getElementById("awardDescription").value = row.description || "";
+        document.getElementById("awardLeftPv").value = row.leftPvRequired;
+        document.getElementById("awardRightPv").value = row.rightPvRequired;
+        document.getElementById("awardCash").value = row.cashAmount;
+        document.getElementById("awardMaterial").value = row.materialPrize || "";
+        document.getElementById("awardSort").value = row.sortOrder || 0;
+        document.getElementById("awardStatus").value = row.status || "active";
+        document.getElementById("awardRemoveImage").checked = false;
+        if (preview) {
+          preview.innerHTML = row.imageUrl
+            ? '<img src="../' + Z.escapeHtml(row.imageUrl) + '" alt="" style="max-width:120px;border-radius:10px;">'
+            : "";
+        }
+        if (formTitle) {
+          formTitle.textContent = "Edit award";
+        }
+        setMsg("", "");
+        return;
+      }
+      if (deleteId) {
+        if (!window.confirm("Delete or deactivate this award?")) {
+          return;
+        }
+        var fd = new FormData();
+        fd.append("action", "delete");
+        fd.append("id", deleteId);
+        fetch("../api/admin-awards.php", { method: "POST", credentials: "same-origin", body: fd })
+          .then(function (res) {
+            return res.json();
+          })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              setMsg((data && data.error) || "Delete failed.", "");
+              return;
+            }
+            setMsg("", data.deactivated ? "Award deactivated (grants exist)." : "Award deleted.");
+            resetForm();
+            return loadAwards();
+          });
+      }
+    });
+
+    document.getElementById("awardResetBtn").addEventListener("click", resetForm);
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      setMsg("", "");
+      var fd = new FormData();
+      fd.append("action", "save");
+      fd.append("id", String(Number(document.getElementById("awardId").value || 0)));
+      fd.append("title", document.getElementById("awardTitle").value.trim());
+      fd.append("description", document.getElementById("awardDescription").value.trim());
+      fd.append("leftPvRequired", String(Number(document.getElementById("awardLeftPv").value || 0)));
+      fd.append("rightPvRequired", String(Number(document.getElementById("awardRightPv").value || 0)));
+      fd.append("cashAmount", String(Number(document.getElementById("awardCash").value || 0)));
+      fd.append("materialPrize", document.getElementById("awardMaterial").value.trim());
+      fd.append("sortOrder", String(Number(document.getElementById("awardSort").value || 0)));
+      fd.append("status", document.getElementById("awardStatus").value || "active");
+      fd.append("removeImage", document.getElementById("awardRemoveImage").checked ? "1" : "0");
+      var imageInput = document.getElementById("awardImage");
+      if (imageInput && imageInput.files && imageInput.files[0]) {
+        fd.append("image", imageInput.files[0]);
+      }
+      fetch("../api/admin-awards.php", { method: "POST", credentials: "same-origin", body: fd })
+        .then(function (res) {
+          return res.text().then(function (text) {
+            var data = null;
+            try {
+              data = text ? JSON.parse(text) : null;
+            } catch (e) {
+              data = null;
+            }
+            return { status: res.status, data: data, text: text };
+          });
+        })
+        .then(function (result) {
+          var data = result.data;
+          if (!data || !data.ok) {
+            setMsg((data && data.error) || ("Save failed (" + result.status + ")."), "");
+            return;
+          }
+          var successMsg = data.created ? "Award created." : "Award updated.";
+          resetForm(true);
+          setMsg("", successMsg);
+          return loadAwards();
+        })
+        .catch(function () {
+          setMsg("Could not reach the awards API.", "");
+        });
+    });
+
+    loadAwards();
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll(".avatar").forEach(function (node) {
       node.innerHTML = window.Zenvita.humanFace();
@@ -1693,6 +1917,7 @@
         initPayments();
         initProductsAdmin();
         initEmails();
+        initAwards();
         var needsStores = document.getElementById("adminStoreBody") || document.getElementById("adminOrderBody");
         if (!needsStores) {
           return;
@@ -1703,6 +1928,11 @@
         });
       })
       .catch(function () {
+        // Still wire awards CRUD if office payload fails — do not bounce away from this page.
+        if (document.getElementById("adminAwardForm")) {
+          initAwards();
+          return;
+        }
         window.location.href = "login";
       });
   });

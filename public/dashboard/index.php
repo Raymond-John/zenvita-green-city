@@ -31,6 +31,7 @@
           </div>
         </div>
         <a class="sidebar-link" href="commissions"><i class="bi bi-cash-stack"></i> Commissions</a>
+        <a class="sidebar-link" href="awards"><i class="bi bi-trophy"></i> Awards</a>
         <a class="sidebar-link" href="packages"><i class="bi bi-box-seam"></i> My Package</a>
         <a class="sidebar-link" href="order"><i class="bi bi-cart3"></i> Order products</a>
         <a class="sidebar-link" href="withdrawals"><i class="bi bi-bank"></i> Withdrawals</a>
@@ -50,7 +51,7 @@
           <div class="dropdown-menu dropdown-menu-end notify-menu" id="notifyMenu"></div>
         </div>
         <div class="dropdown">
-          <button class="profile-chip" type="button" data-bs-toggle="dropdown" aria-expanded="false"><span class="avatar" data-user-avatar>AO</span><span class="profile-meta"><strong data-user-name>Member</strong><small data-user-award-rank>Member</small></span></button>
+          <button class="profile-chip" type="button" data-bs-toggle="dropdown" aria-expanded="false"><span class="avatar" data-user-avatar>AO</span><span class="profile-meta"><strong data-user-name>Member</strong><small data-user-package>Member</small></span></button>
           <ul class="dropdown-menu dropdown-menu-end"><li><a class="dropdown-item" href="profile">Profile</a></li><li><a class="dropdown-item" href="../login" data-logout>Logout</a></li></ul>
         </div>
       </header>
@@ -62,7 +63,6 @@
           </div>
           <div class="d-flex flex-wrap gap-2 justify-content-end">
             <div class="package-pill">ACCOUNT PACKAGE: <span data-user-package>VISION</span></div>
-            <div class="package-pill">AWARD RANK: <span data-user-award-rank>Member</span></div>
           </div>
         </div>
         <div class="ref-bar">
@@ -75,6 +75,17 @@
           <article class="point-card left"><span>Remaining Left Points</span><strong id="statLeft">…</strong><small>PV</small></article>
           <article class="point-card right"><span>Remaining Right Points</span><strong id="statRight">…</strong><small>PV</small></article>
           <article class="soft-card"><span>Overall Downlines</span><strong id="statTeam">…</strong><a href="network">Click here for more details</a></article>
+        </section>
+        <section class="office-cards" aria-label="Cumulative PV">
+          <article class="point-card left"><span>Cumulative Left PV</span><strong id="statCumLeft">…</strong><small>Lifetime</small></article>
+          <article class="point-card right"><span>Cumulative Right PV</span><strong id="statCumRight">…</strong><small>Lifetime</small></article>
+        </section>
+        <section class="wallet-row mb-3">
+          <article class="wallet-card">
+            <span>PV awards</span>
+            <strong id="statAwardsEarned">…</strong>
+            <a href="awards">Open awards page</a>
+          </article>
         </section>
         <section class="wallet-row">
           <article class="wallet-card"><span>Transaction Wallet</span><strong id="statBalance">…</strong><a href="transactions">Click here for more details</a></article>
@@ -105,12 +116,10 @@
         </section>
         <section class="office-split mb-3">
           <article class="rank-card">
-            <strong>Package &amp; award rank</strong>
-            <div>Account package</div>
+            <strong>Account package</strong>
+            <div>Current package</div>
             <div class="rank-name" data-user-package>Vision</div>
-            <div class="mt-2">Award rank</div>
-            <div class="rank-name" data-user-award-rank>Member</div>
-            <div>Left and right PV are the points stored on this account.</div>
+            <div>Remaining PV is after pairing. Cumulative PV is lifetime volume toward awards.</div>
           </article>
           <article class="soft-card">
             <span>Direct referrals</span><strong id="sumDirect">…</strong>

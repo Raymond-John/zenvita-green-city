@@ -32,6 +32,7 @@
         <a class="sidebar-link" href="commissions"><i class="bi bi-cash-stack"></i> Commissions</a>
         <a class="sidebar-link" href="withdrawals"><i class="bi bi-bank"></i> Withdrawals</a>
         <a class="sidebar-link" href="transactions"><i class="bi bi-receipt"></i> Transactions</a>
+        <a class="sidebar-link" href="awards"><i class="bi bi-trophy"></i> Awards</a>
         <a class="sidebar-link" href="emails"><i class="bi bi-envelope"></i> Emails</a>
         <a class="sidebar-link" href="settings"><i class="bi bi-gear"></i> Settings</a>
       </nav>
@@ -51,6 +52,8 @@
           <article class="stat-card"><span>Total Members</span><strong id="statMembers">…</strong></article>
           <article class="stat-card"><span>Active Members</span><strong id="statActive">…</strong></article>
           <article class="stat-card"><span>Total PV</span><strong id="statPv">…</strong></article>
+          <article class="stat-card"><span>Cumulative Left PV</span><strong id="statCumLeftPv">…</strong></article>
+          <article class="stat-card"><span>Cumulative Right PV</span><strong id="statCumRightPv">…</strong></article>
           <article class="stat-card"><span>Total Commissions</span><strong id="statCommissions">…</strong></article>
           <article class="stat-card"><span>Pending Withdrawals</span><strong id="statPending">…</strong></article>
           <article class="stat-card"><span>Total Transactions</span><strong id="statTransactions">…</strong></article>
@@ -59,6 +62,20 @@
           <div class="col-lg-4"><article class="panel h-100"><h2>Recent activity</h2><ul class="activity-list" id="recentActivity"></ul></article></div>
           <div class="col-lg-4"><article class="panel"><h2>Members added</h2><div class="chart-box"><canvas id="adminGrowthChart" aria-label="Members added"></canvas></div></article></div>
           <div class="col-lg-4"><article class="panel"><h2>Commission mix</h2><div class="chart-box"><canvas id="adminCommissionChart" aria-label="Commission mix"></canvas></div></article></div>
+        </section>
+        <section class="row g-3 mt-1">
+          <div class="col-12">
+            <article class="panel">
+              <div class="panel-head"><h2>PV awards</h2><a href="awards">Manage awards</a></div>
+              <p class="mb-2">Active awards: <strong id="statActiveAwards">…</strong></p>
+              <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                  <thead><tr><th>When</th><th>Member</th><th>Award</th><th>Cash</th><th>Material</th></tr></thead>
+                  <tbody id="adminHomeAwardGrants"><tr><td colspan="5">Loading…</td></tr></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
         </section>
       </main>
       <footer class="app-footer">Cellvigor Biorevive LTD</footer>

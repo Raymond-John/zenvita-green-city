@@ -32,6 +32,7 @@
         <a class="sidebar-link" href="commissions"><i class="bi bi-cash-stack"></i> Commissions</a>
         <a class="sidebar-link is-active" aria-current="page" href="withdrawals"><i class="bi bi-bank"></i> Withdrawals</a>
         <a class="sidebar-link" href="transactions"><i class="bi bi-receipt"></i> Transactions</a>
+        <a class="sidebar-link" href="awards"><i class="bi bi-trophy"></i> Awards</a>
         <a class="sidebar-link" href="emails"><i class="bi bi-envelope"></i> Emails</a>
         <a class="sidebar-link" href="settings"><i class="bi bi-gear"></i> Settings</a>
       </nav>

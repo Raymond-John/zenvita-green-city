@@ -5,6 +5,7 @@ $user = require_user('member');
 $pdo = db();
 ensure_eagle_lands_schema($pdo);
 ensure_award_rank_schema($pdo);
+ensure_pv_awards_schema($pdo);
 sync_award_ranks_by_generation($pdo);
 $user = current_user() ?: $user;
 
@@ -177,9 +178,11 @@ json_out([
     'indirect' => $byType['Indirect Referral'] ?? 0,
     'pairing' => $byType['Pairing'] ?? 0,
     'upgrade' => $byType['Upgrade'] ?? 0,
-    'left_pv' => (int) $user['left_pv'],
-    'right_pv' => (int) $user['right_pv'],
-    'personal_pv' => (int) $user['personal_pv'],
+    'left_pv' => (int) ($freshUser['left_pv'] ?? $user['left_pv'] ?? 0),
+    'right_pv' => (int) ($freshUser['right_pv'] ?? $user['right_pv'] ?? 0),
+    'cumulative_left_pv' => (int) ($freshUser['cumulative_left_pv'] ?? $user['cumulative_left_pv'] ?? 0),
+    'cumulative_right_pv' => (int) ($freshUser['cumulative_right_pv'] ?? $user['cumulative_right_pv'] ?? 0),
+    'personal_pv' => (int) ($freshUser['personal_pv'] ?? $user['personal_pv'] ?? 0),
     'team_count' => count($team),
     'active_count' => $active,
     'inactive_count' => count($team) - $active,
@@ -192,6 +195,52 @@ json_out([
     'transactions' => $transactions,
     'withdrawals' => $withdrawals,
     'packages' => $packages,
+    'pv_awards' => (static function () use ($pdo, $freshUser, $user): array {
+        $cumLeft = (int) ($freshUser['cumulative_left_pv'] ?? $user['cumulative_left_pv'] ?? 0);
+        $cumRight = (int) ($freshUser['cumulative_right_pv'] ?? $user['cumulative_right_pv'] ?? 0);
+        $granted = [];
+        try {
+            $g = $pdo->prepare('SELECT award_id, granted_at, cash_amount, material_prize FROM pv_award_grants WHERE user_id = ?');
+            $g->execute([(int) $user['id']]);
+            foreach ($g->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $granted[(int) $row['award_id']] = $row;
+            }
+        } catch (Throwable $e) {
+            $granted = [];
+        }
+        $out = [];
+        try {
+            $rows = $pdo->query(
+                "SELECT id, title, description, left_pv_required, right_pv_required, cash_amount, material_prize, image_path, sort_order
+                 FROM pv_awards
+                 WHERE status = 'active'
+                 ORDER BY sort_order ASC, left_pv_required ASC, id ASC"
+            )->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $row) {
+                $aid = (int) $row['id'];
+                $needL = (int) $row['left_pv_required'];
+                $needR = (int) $row['right_pv_required'];
+                $earned = isset($granted[$aid]);
+                $out[] = [
+                    'id' => $aid,
+                    'title' => (string) $row['title'],
+                    'description' => (string) ($row['description'] ?? ''),
+                    'leftPvRequired' => $needL,
+                    'rightPvRequired' => $needR,
+                    'cashAmount' => round((float) $row['cash_amount'], 2),
+                    'materialPrize' => (string) ($row['material_prize'] ?? ''),
+                    'imageUrl' => award_image_public_url($row['image_path'] ?? ''),
+                    'earned' => $earned,
+                    'grantedAt' => $earned ? (string) ($granted[$aid]['granted_at'] ?? '') : null,
+                    'progressLeft' => $needL > 0 ? min(100, (int) floor(($cumLeft / $needL) * 100)) : 100,
+                    'progressRight' => $needR > 0 ? min(100, (int) floor(($cumRight / $needR) * 100)) : 100,
+                ];
+            }
+        } catch (Throwable $e) {
+            $out = [];
+        }
+        return $out;
+    })(),
     'charts' => [
         'pv' => $pvChart,
         'team' => $teamChart,
