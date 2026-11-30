@@ -580,6 +580,128 @@ t_assert(
     "comm $commBeforeAward->$commAfterAwardFail grants=$grantAfterFail"
 );
 
+// ----- Cumulative backfill (reconstruction only) + historical award CLI safety -----
+reset_test_db();
+$pdo = db();
+ensure_pv_awards_schema($pdo);
+$pdo->prepare('UPDATE users SET left_pv = 100, right_pv = 40, cumulative_left_pv = 0, cumulative_right_pv = 0 WHERE id = 1')->execute();
+$pdo->prepare(
+    "INSERT INTO commissions (user_id, source_label, commission_type, package_name, pv, amount, status, earned_on)
+     VALUES (1, 'Left / Right match', 'Pairing', 'Vision', 120, 2880, 'Approved', CURDATE())"
+)->execute();
+$pdo->prepare(
+    "INSERT INTO commissions (user_id, source_label, commission_type, package_name, pv, amount, status, earned_on)
+     VALUES (1, 'Left / Right match', 'Pairing', 'Vision', 999, 1, 'Pending', CURDATE())"
+)->execute();
+$pdo->prepare(
+    "INSERT INTO commissions (user_id, source_label, commission_type, package_name, pv, amount, status, earned_on)
+     VALUES (1, 'Someone', 'Direct Referral', 'Vision', 50, 45000, 'Approved', CURDATE())"
+)->execute();
+$pdo->prepare(
+    "INSERT INTO pv_awards (title, description, left_pv_required, right_pv_required, cash_amount, material_prize, status)
+     VALUES ('Hist Award', '', 200, 100, 2500, 'Kit', 'active')"
+)->execute();
+$histAwardId = (int) $pdo->lastInsertId();
+set_cumulative_pv_backfill_flag('0', $pdo);
+
+$seededMembers = backfill_cumulative_leg_pv($pdo);
+set_cumulative_pv_backfill_flag('pending_awards', $pdo);
+$cumAfterBackfill = $pdo->query(
+    'SELECT cumulative_left_pv, cumulative_right_pv FROM users WHERE id = 1'
+)->fetch(PDO::FETCH_ASSOC);
+$grantsAfterBackfill = (int) $pdo->query('SELECT COUNT(*) FROM pv_award_grants')->fetchColumn();
+$awardCommAfterBackfill = (int) $pdo->query(
+    "SELECT COUNT(*) FROM commissions WHERE commission_type = 'Award'"
+)->fetchColumn();
+t_assert(
+    'Backfill: cumulative = residual + Approved pairing PV only',
+    (int) $cumAfterBackfill['cumulative_left_pv'] === 220
+        && (int) $cumAfterBackfill['cumulative_right_pv'] === 160
+        && $seededMembers >= 1,
+    json_encode($cumAfterBackfill)
+);
+t_assert(
+    'Backfill: reconstruction does not grant awards or credit wallets',
+    $grantsAfterBackfill === 0 && $awardCommAfterBackfill === 0
+        && cumulative_pv_backfill_flag($pdo) === 'pending_awards',
+    'grants=' . $grantsAfterBackfill . ' awardComm=' . $awardCommAfterBackfill
+        . ' flag=' . cumulative_pv_backfill_flag($pdo)
+);
+
+$preview = preview_historical_pv_award_grants($pdo);
+$previewHit = null;
+foreach ($preview as $row) {
+    if ((int) $row['user_id'] === 1) {
+        $previewHit = $row;
+        break;
+    }
+}
+t_assert(
+    'Historical preview: eligible member and cash amount listed',
+    is_array($previewHit)
+        && abs((float) $previewHit['cash_total'] - 2500) < 0.001
+        && count($previewHit['awards']) === 1,
+    json_encode($previewHit)
+);
+
+// Failed member processing must not mark complete or leave orphans.
+$pdo->prepare('DELETE FROM wallets WHERE user_id = 1')->execute();
+$balBeforeHist = (float) ($pdo->query(
+    'SELECT COALESCE(SUM(available_balance),0) FROM wallets'
+)->fetchColumn() ?: 0);
+$failResult = process_historical_pv_award_grants($pdo);
+$grantsAfterFailHist = (int) $pdo->query(
+    'SELECT COUNT(*) FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $histAwardId
+)->fetchColumn();
+$awardCommAfterFailHist = (int) $pdo->query(
+    "SELECT COUNT(*) FROM commissions WHERE user_id = 1 AND commission_type = 'Award'"
+)->fetchColumn();
+t_assert(
+    'Historical apply: failed member is reported and not marked complete',
+    $failResult['completed'] === false
+        && count($failResult['failures']) >= 1
+        && cumulative_pv_backfill_flag($pdo) === 'pending_awards'
+        && $grantsAfterFailHist === 0
+        && $awardCommAfterFailHist === 0,
+    json_encode($failResult)
+);
+t_assert(
+    'Historical apply: failed member leaves no wallet credit orphans',
+    abs(((float) ($pdo->query('SELECT COALESCE(SUM(available_balance),0) FROM wallets')->fetchColumn() ?: 0)) - $balBeforeHist) < 0.001
+);
+
+// Retry after restoring wallet succeeds once; second pass is idempotent.
+$pdo->prepare('INSERT INTO wallets (user_id, available_balance) VALUES (1, 0)')->execute();
+$okResult = process_historical_pv_award_grants($pdo);
+$grantsAfterOk = (int) $pdo->query(
+    'SELECT COUNT(*) FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $histAwardId
+)->fetchColumn();
+$balAfterOk = (float) $pdo->query('SELECT available_balance FROM wallets WHERE user_id = 1')->fetchColumn();
+$retryResult = process_historical_pv_award_grants($pdo);
+$grantsAfterRetry = (int) $pdo->query(
+    'SELECT COUNT(*) FROM pv_award_grants WHERE user_id = 1 AND award_id = ' . $histAwardId
+)->fetchColumn();
+$balAfterRetry = (float) $pdo->query('SELECT available_balance FROM wallets WHERE user_id = 1')->fetchColumn();
+$awardCommAfterRetry = (int) $pdo->query(
+    "SELECT COUNT(*) FROM commissions WHERE user_id = 1 AND commission_type = 'Award'"
+)->fetchColumn();
+t_assert(
+    'Historical apply: success grants once and marks complete',
+    $okResult['completed'] === true
+        && cumulative_pv_backfill_flag($pdo) === '1'
+        && $grantsAfterOk === 1
+        && abs($balAfterOk - 2500) < 0.001,
+    json_encode(['ok' => $okResult, 'grants' => $grantsAfterOk, 'bal' => $balAfterOk])
+);
+t_assert(
+    'Historical apply: retry is idempotent (no duplicate grant/credit)',
+    $retryResult['completed'] === true
+        && $grantsAfterRetry === 1
+        && abs($balAfterRetry - 2500) < 0.001
+        && $awardCommAfterRetry === 1,
+    json_encode(['retry' => $retryResult, 'grants' => $grantsAfterRetry, 'bal' => $balAfterRetry, 'comm' => $awardCommAfterRetry])
+);
+
 // ----- Registration payment binding / tamper -----
 reset_test_db();
 $pdo = db();
@@ -839,6 +961,65 @@ t_assert(
     $codeApply !== 0 && stripos(implode("\n", $outApply), 'i-understand-ddl') !== false,
     implode("\n", $outApply)
 );
+
+// ----- migrate_pv_awards identity gate (test DB only; no production) -----
+$cmdPv = escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/migrate_pv_awards.php');
+$prevExpect = getenv('ZENVITA_MIGRATE_EXPECT_DB');
+
+putenv('ZENVITA_MIGRATE_EXPECT_DB');
+$outPvDryNoEnv = [];
+exec($cmdPv . ' 2>&1', $outPvDryNoEnv, $codePvDryNoEnv);
+t_assert(
+    'Migration: migrate_pv_awards dry-run works without EXPECT_DB',
+    $codePvDryNoEnv === 0 && stripos(implode("\n", $outPvDryNoEnv), 'No DDL') !== false,
+    implode("\n", $outPvDryNoEnv)
+);
+
+$outPvApplyMissing = [];
+exec($cmdPv . ' --apply --i-understand-ddl 2>&1', $outPvApplyMissing, $codePvApplyMissing);
+t_assert(
+    'Migration: migrate_pv_awards apply missing EXPECT_DB refused',
+    $codePvApplyMissing !== 0
+        && stripos(implode("\n", $outPvApplyMissing), 'ZENVITA_MIGRATE_EXPECT_DB') !== false,
+    implode("\n", $outPvApplyMissing)
+);
+
+putenv('ZENVITA_MIGRATE_EXPECT_DB=definitely_not_this_db');
+$outPvApplyBad = [];
+exec($cmdPv . ' --apply --i-understand-ddl 2>&1', $outPvApplyBad, $codePvApplyBad);
+t_assert(
+    'Migration: migrate_pv_awards apply wrong EXPECT_DB refused',
+    $codePvApplyBad !== 0
+        && (
+            stripos(implode("\n", $outPvApplyBad), 'does not match') !== false
+            || stripos(implode("\n", $outPvApplyBad), 'REFUSED') !== false
+        ),
+    implode("\n", $outPvApplyBad)
+);
+
+putenv('ZENVITA_MIGRATE_EXPECT_DB=zenvita_phase1b_test');
+$outPvDryMatch = [];
+exec($cmdPv . ' 2>&1', $outPvDryMatch, $codePvDryMatch);
+t_assert(
+    'Migration: migrate_pv_awards dry-run with matching EXPECT_DB exit 0',
+    $codePvDryMatch === 0,
+    implode("\n", $outPvDryMatch)
+);
+
+$outPvApplyMatchNoConfirm = [];
+exec($cmdPv . ' --apply 2>&1', $outPvApplyMatchNoConfirm, $codePvApplyMatchNoConfirm);
+t_assert(
+    'Migration: migrate_pv_awards matching EXPECT_DB reaches confirm gate',
+    $codePvApplyMatchNoConfirm !== 0
+        && stripos(implode("\n", $outPvApplyMatchNoConfirm), 'i-understand-ddl') !== false,
+    implode("\n", $outPvApplyMatchNoConfirm)
+);
+
+if ($prevExpect === false) {
+    putenv('ZENVITA_MIGRATE_EXPECT_DB');
+} else {
+    putenv('ZENVITA_MIGRATE_EXPECT_DB=' . $prevExpect);
+}
 
 // ----- paystack-init BOM -----
 $initPath = $root . '/public/api/paystack-init.php';

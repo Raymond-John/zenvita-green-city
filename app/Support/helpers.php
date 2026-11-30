@@ -652,9 +652,41 @@ function ensure_pv_awards_schema(?PDO $pdo = null): void
 }
 
 /**
+ * Settings flag for cumulative PV reconstruction / historical award review.
+ * - 0 / missing: reconstruction not done
+ * - pending_awards: cumulative reconstructed; historical cash awards still need CLI review
+ * - 1: historical award processing completed with zero failures
+ */
+function cumulative_pv_backfill_flag(?PDO $pdo = null): string
+{
+    try {
+        $flag = trim(setting('cumulative_pv_backfilled_v1', '0'));
+    } catch (Throwable $e) {
+        return '0';
+    }
+    if (in_array($flag, ['1', 'pending_awards'], true)) {
+        return $flag;
+    }
+    return '0';
+}
+
+function set_cumulative_pv_backfill_flag(string $value, ?PDO $pdo = null): void
+{
+    if (!in_array($value, ['0', 'pending_awards', '1'], true)) {
+        throw new InvalidArgumentException('Invalid cumulative_pv_backfilled_v1 value.');
+    }
+    $pdo = $pdo ?: db();
+    $pdo->prepare(
+        'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+    )->execute(['cumulative_pv_backfilled_v1', $value]);
+}
+
+/**
  * Seed cumulative left/right PV from residual balances + pairing-consumed PV.
- * Pairing deducts the same PV from both legs, so paired volume is added to both sides.
- * Idempotent via GREATEST(...); gated by settings flag for one-time local/runtime use.
+ * Pairing deducts the same PV from both legs (see settle_binary_pairing), so paired
+ * volume is added to both sides. Only Approved Pairing commissions count.
+ * Idempotent via GREATEST(...). Never grants awards or credits wallets.
  */
 function backfill_cumulative_leg_pv(?PDO $pdo = null): int
 {
@@ -664,6 +696,7 @@ function backfill_cumulative_leg_pv(?PDO $pdo = null): int
                 SELECT user_id, COALESCE(SUM(pv), 0) AS paired_pv
                 FROM commissions
                 WHERE commission_type = 'Pairing'
+                  AND status = 'Approved'
                 GROUP BY user_id
             ) p ON p.user_id = u.id
             SET u.cumulative_left_pv = GREATEST(
@@ -683,6 +716,10 @@ function backfill_cumulative_leg_pv(?PDO $pdo = null): int
     )->fetchColumn();
 }
 
+/**
+ * Reconstruct cumulative PV once. Never issues historical award payouts.
+ * Leaves flag at pending_awards so CLI historical processing can be reviewed.
+ */
 function ensure_cumulative_pv_backfill(?PDO $pdo = null): void
 {
     static $done = false;
@@ -690,53 +727,174 @@ function ensure_cumulative_pv_backfill(?PDO $pdo = null): void
         return;
     }
     $pdo = $pdo ?: db();
-    try {
-        $flag = setting('cumulative_pv_backfilled_v1', '0');
-    } catch (Throwable $e) {
-        $done = true;
-        return;
-    }
-    if ($flag === '1') {
+    $flag = cumulative_pv_backfill_flag($pdo);
+    if ($flag === '1' || $flag === 'pending_awards') {
         $done = true;
         return;
     }
 
-    // Reconstruct lifetime leg PV: residual + PV already consumed by pairing (both legs).
-    if ($flag !== 'pending_awards') {
-        backfill_cumulative_leg_pv($pdo);
-        $pdo->prepare(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
-        )->execute(['cumulative_pv_backfilled_v1', 'pending_awards']);
-    }
-
-    // Award grants need their own transactions — skip while a caller txn is open.
+    // Avoid bulk reconstruction inside an open caller transaction (e.g. add_leg_pv).
     if ($pdo->inTransaction()) {
         return;
     }
 
-    $ids = $pdo->query(
-        'SELECT id FROM users
-         WHERE role = \'member\'
-           AND (cumulative_left_pv > 0 OR cumulative_right_pv > 0)'
-    )->fetchAll(PDO::FETCH_COLUMN);
-    foreach ($ids as $uid) {
+    backfill_cumulative_leg_pv($pdo);
+    set_cumulative_pv_backfill_flag('pending_awards', $pdo);
+    $done = true;
+}
+
+/**
+ * Preview unmet active awards for members based on current cumulative PV.
+ * Read-only; does not grant awards or credit wallets.
+ *
+ * @return list<array{
+ *   user_id:int,
+ *   member_code:string,
+ *   name:string,
+ *   cumulative_left_pv:int,
+ *   cumulative_right_pv:int,
+ *   awards:list<array{award_id:int,title:string,cash_amount:float,material_prize:string}>,
+ *   cash_total:float
+ * }>
+ */
+function preview_historical_pv_award_grants(?PDO $pdo = null): array
+{
+    $pdo = $pdo ?: db();
+    ensure_pv_awards_schema($pdo);
+
+    $awards = $pdo->query(
+        "SELECT id, title, left_pv_required, right_pv_required, cash_amount, material_prize
+         FROM pv_awards
+         WHERE status = 'active'
+         ORDER BY sort_order ASC, left_pv_required ASC, right_pv_required ASC, id ASC"
+    )->fetchAll(PDO::FETCH_ASSOC);
+    if ($awards === []) {
+        return [];
+    }
+
+    $members = $pdo->query(
+        "SELECT id, member_code, first_name, last_name, cumulative_left_pv, cumulative_right_pv
+         FROM users
+         WHERE role = 'member' AND status = 'active'
+         ORDER BY id ASC"
+    )->fetchAll(PDO::FETCH_ASSOC);
+
+    $grantedStmt = $pdo->prepare('SELECT award_id FROM pv_award_grants WHERE user_id = ?');
+    $out = [];
+    foreach ($members as $member) {
+        $userId = (int) $member['id'];
+        $cumLeft = (int) ($member['cumulative_left_pv'] ?? 0);
+        $cumRight = (int) ($member['cumulative_right_pv'] ?? 0);
+        $grantedStmt->execute([$userId]);
+        $already = [];
+        foreach ($grantedStmt->fetchAll(PDO::FETCH_COLUMN) as $aid) {
+            $already[(int) $aid] = true;
+        }
+
+        $eligible = [];
+        $cashTotal = 0.0;
+        foreach ($awards as $award) {
+            $awardId = (int) $award['id'];
+            if (isset($already[$awardId])) {
+                continue;
+            }
+            if ($cumLeft < (int) $award['left_pv_required'] || $cumRight < (int) $award['right_pv_required']) {
+                continue;
+            }
+            $cash = round((float) $award['cash_amount'], 2);
+            $eligible[] = [
+                'award_id' => $awardId,
+                'title' => trim((string) ($award['title'] ?? 'PV Award')),
+                'cash_amount' => $cash,
+                'material_prize' => trim((string) ($award['material_prize'] ?? '')),
+            ];
+            $cashTotal += $cash;
+        }
+        if ($eligible === []) {
+            continue;
+        }
+        $name = trim(((string) ($member['first_name'] ?? '')) . ' ' . ((string) ($member['last_name'] ?? '')));
+        $out[] = [
+            'user_id' => $userId,
+            'member_code' => (string) ($member['member_code'] ?? ''),
+            'name' => $name !== '' ? $name : (string) ($member['member_code'] ?? ''),
+            'cumulative_left_pv' => $cumLeft,
+            'cumulative_right_pv' => $cumRight,
+            'awards' => $eligible,
+            'cash_total' => round($cashTotal, 2),
+        ];
+    }
+    return $out;
+}
+
+/**
+ * Apply unmet PV awards for each eligible member in its own transaction.
+ * Idempotent via pv_award_grants unique (award_id, user_id).
+ * Does not mark cumulative_pv_backfilled_v1 complete while any failure remains.
+ *
+ * @return array{
+ *   processed:int,
+ *   granted:int,
+ *   cash_total:float,
+ *   failures:list<array{user_id:int,error:string}>,
+ *   completed:bool,
+ *   flag:string
+ * }
+ */
+function process_historical_pv_award_grants(PDO $pdo): array
+{
+    ensure_pv_awards_schema($pdo);
+    if ($pdo->inTransaction()) {
+        throw new RuntimeException('HISTORICAL_AWARDS_NESTED_TRANSACTION');
+    }
+
+    $preview = preview_historical_pv_award_grants($pdo);
+    $failures = [];
+    $granted = 0;
+    $cashTotal = 0.0;
+    $processed = 0;
+
+    foreach ($preview as $row) {
+        $userId = (int) $row['user_id'];
+        $processed++;
         try {
             $pdo->beginTransaction();
-            evaluate_pv_awards($pdo, (int) $uid);
+            $newly = evaluate_pv_awards($pdo, $userId);
             $pdo->commit();
+            $granted += count($newly);
+            foreach ($newly as $item) {
+                $cashTotal += (float) ($item['cash_amount'] ?? 0);
+            }
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
+            $failures[] = [
+                'user_id' => $userId,
+                'error' => $e->getMessage(),
+            ];
         }
     }
 
-    $pdo->prepare(
-        'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
-    )->execute(['cumulative_pv_backfilled_v1', '1']);
-    $done = true;
+    $completed = $failures === [];
+    if ($completed) {
+        set_cumulative_pv_backfill_flag('1', $pdo);
+    } else {
+        // Keep pending so operators can review failures and retry safely.
+        $flag = cumulative_pv_backfill_flag($pdo);
+        if ($flag !== 'pending_awards') {
+            set_cumulative_pv_backfill_flag('pending_awards', $pdo);
+        }
+    }
+
+    return [
+        'processed' => $processed,
+        'granted' => $granted,
+        'cash_total' => round($cashTotal, 2),
+        'failures' => $failures,
+        'completed' => $completed,
+        'flag' => cumulative_pv_backfill_flag($pdo),
+    ];
 }
 
 function parse_feature_list($raw): array
